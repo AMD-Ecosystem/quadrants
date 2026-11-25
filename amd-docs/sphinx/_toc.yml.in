@@ -19,6 +19,8 @@ subtrees:
 
 - caption: About
   entries:
+  - url: https://rocm.blogs.amd.com/artificial-intelligence/rocm-genesis-quadrants/README.html
+    title: ROCm Quadrants and Genesis blog
   - url: https://github.com/AMD-Ecosystem/quadrants/blob/docs/26.10/docs/source/user_guide/contributing.md
     title: Contribute to Quadrants
   - file: about/license.rst
