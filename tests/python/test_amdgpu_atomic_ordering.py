@@ -17,10 +17,11 @@ from tests.helpers import test_utils
 _DEFINE = re.compile(r"^define .*@([\w.$]+)\(")
 
 
-def _kernel_ir_lines(tmp_path, kernel_name):
+def _kernel_ir_lines(tmp_path, kernel_name, dump="amdgpu"):
     # Lines of the functions generated for `kernel_name` (its task functions and their `function_body*` loop bodies),
-    # taken from the AMDGPU IR dumps. Runtime helpers linked into the same module are skipped.
-    files = sorted(glob.glob(str(tmp_path / "quadrants_kernel_amdgpu_llvm_ir_*.ll")))
+    # taken from the IR dumps of `dump` (the AMDGPU module dump, or the backend-independent per-task dump "generic").
+    # Runtime helpers linked into the same module are skipped.
+    files = sorted(glob.glob(str(tmp_path / f"quadrants_kernel_{dump}_llvm_ir_*.ll")))
     assert files, "expected print_kernel_llvm_ir to emit a .ll dump, but none was found"
     lines, current = [], None
     for f in files:
@@ -137,3 +138,48 @@ def test_amdgpu_contended_atomic_add_is_exact():
     bump(counters, total)
     np.testing.assert_array_equal(counters.to_numpy(), [len(range(b, n, 3)) for b in range(3)])
     assert total.to_numpy()[0] == 0.5 * n
+
+
+@test_utils.test(arch=qd.cpu, print_kernel_llvm_ir=True, offline_cache=False)
+def test_accumulating_atomics_stay_seq_cst_on_cpu(monkeypatch, tmp_path):
+    # The relaxed ordering is AMDGPU-only: the CPU backend keeps `seq_cst` on the accumulating RMWs (int and float add,
+    # min and max), read from the per-task LLVM IR dump.
+    monkeypatch.chdir(tmp_path)
+
+    bins = 5
+    hist_f = qd.ndarray(qd.f32, shape=bins)
+    hist_i = qd.ndarray(qd.i32, shape=bins)
+    lo_i = qd.ndarray(qd.i32, shape=1)
+    hi_i = qd.ndarray(qd.i32, shape=1)
+    lo_f = qd.ndarray(qd.f32, shape=1)
+    hi_f = qd.ndarray(qd.f32, shape=1)
+
+    @qd.kernel
+    def ordering_accumulate_cpu(
+        hist_f: qd.types.ndarray(dtype=qd.f32, ndim=1),
+        hist_i: qd.types.ndarray(dtype=qd.i32, ndim=1),
+        lo_i: qd.types.ndarray(dtype=qd.i32, ndim=1),
+        hi_i: qd.types.ndarray(dtype=qd.i32, ndim=1),
+        lo_f: qd.types.ndarray(dtype=qd.f32, ndim=1),
+        hi_f: qd.types.ndarray(dtype=qd.f32, ndim=1),
+    ):
+        for i in range(1000):
+            hist_f[i % bins] += 0.5
+            hist_i[i % bins] -= 1
+            qd.atomic_min(lo_i[0], i - 7)
+            qd.atomic_max(hi_i[0], i + 7)
+            qd.atomic_min(lo_f[0], qd.cast(i, qd.f32) - 0.5)
+            qd.atomic_max(hi_f[0], qd.cast(i, qd.f32))
+
+    ordering_accumulate_cpu(hist_f, hist_i, lo_i, hi_i, lo_f, hi_f)
+    np.testing.assert_array_equal(hist_f.to_numpy(), np.full(bins, 100.0, dtype=np.float32))
+    np.testing.assert_array_equal(hist_i.to_numpy(), np.full(bins, -200, dtype=np.int32))
+    assert lo_i.to_numpy()[0] == -7
+    assert hi_i.to_numpy()[0] == 1006
+    assert lo_f.to_numpy()[0] == -0.5
+    assert hi_f.to_numpy()[0] == 999.0
+
+    lines = _kernel_ir_lines(tmp_path, "ordering_accumulate_cpu", dump="generic")
+    for op in ("fadd", "add", "min", "max", "fmin", "fmax"):
+        for line in _rmw(lines, op):
+            assert " seq_cst" in line and "monotonic" not in line, f"expected `atomicrmw {op}` to stay seq_cst:\n{line}"
