@@ -70,3 +70,25 @@ def test_amdgpu_launch_bounds_struct_for_and_reduction():
     fill()
     reduce()
     assert total[None] == len(range(0, n, 3))
+
+
+@test_utils.test(arch=qd.amdgpu, default_gpu_block_dim=2048, print_kernel_llvm_ir=True, offline_cache=False)
+def test_amdgpu_default_block_dim_beyond_launch_bounds_is_refused(monkeypatch, tmp_path):
+    # A default block of more than 1024 threads cannot be declared as a launch bound: codegen declares none for the task,
+    # and the driver refuses the launch.
+    monkeypatch.chdir(tmp_path)
+
+    x = qd.ndarray(qd.f32, shape=4096)
+
+    @qd.kernel
+    def fill_default(x: qd.types.ndarray(dtype=qd.f32, ndim=1)):
+        for i in range(4096):
+            x[i] = 1.0
+
+    with pytest.raises(RuntimeError, match="hipErrorInvalidValue"):
+        fill_default(x)
+        qd.sync()
+
+    ir = _ir(tmp_path)
+    assert '"amdgpu-flat-work-group-size"' not in ir, "expected no launch bounds; IR follows:\n" + ir[-4000:]
+    assert '"amdgpu-waves-per-eu"' not in ir
