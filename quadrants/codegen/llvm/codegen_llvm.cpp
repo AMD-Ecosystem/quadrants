@@ -1502,7 +1502,7 @@ void TaskCodeGenLLVM::visit(GlobalStoreStmt *stmt) {
       QD_NOT_IMPLEMENTED;
     }
   } else {
-    builder->CreateStore(llvm_val[stmt->val], llvm_val[stmt->dest]);
+    builder->CreateStore(llvm_val[stmt->val], maybe_tag_amdgpu_field_ptr(stmt->dest, llvm_val[stmt->dest]));
   }
 }
 
@@ -3448,6 +3448,17 @@ llvm::Value *TaskCodeGenLLVM::maybe_tag_amdgpu_global_ptr(llvm::Value *ptr) {
     return ptr;
   }
   return builder->CreateAddrSpaceCast(ptr, llvm::PointerType::get(*llvm_context, 1));
+}
+
+llvm::Value *TaskCodeGenLLVM::maybe_tag_amdgpu_field_ptr(Stmt *ptr_stmt, llvm::Value *ptr) {
+  if (auto *matrix_ptr = ptr_stmt->cast<MatrixPtrStmt>()) {
+    ptr_stmt = matrix_ptr->origin;
+  }
+  auto *get_ch = ptr_stmt->cast<GetChStmt>();
+  if (get_ch == nullptr || get_ch->ret_type->as<PointerType>()->is_bit_pointer()) {
+    return ptr;
+  }
+  return maybe_tag_amdgpu_global_ptr(ptr);
 }
 
 llvm::Value *TaskCodeGenLLVM::get_struct_arg(const std::vector<int> &index, bool create_load) {
