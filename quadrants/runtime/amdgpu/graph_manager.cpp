@@ -269,7 +269,7 @@ void *GraphManager::add_kernel_node(void *graph,
 
 // Lazy load of the AMDGPU yield-check kernel from the pre-built bundled HSACO. The bundle in
 // `checkpoint_yield_check_hsaco.h` is built by `scripts/build_checkpoint_yield_check_hsaco.py` for every AMD arch
-// quadrants targets (gfx90a / gfx942 / gfx1030 / gfx1100 / 1101 / 1102 / 1200 / 1201). `hipModuleLoadData`
+// quadrants targets (gfx90a / gfx942 / gfx950 / gfx1030 / gfx1100 / 1101 / 1102 / 1200 / 1201). `hipModuleLoadData`
 // demultiplexes the bundle and picks the right HSACO for the current device.
 void GraphManager::ensure_checkpoint_yield_check_kernel_loaded() {
   if (yield_check_kernel_func_)
