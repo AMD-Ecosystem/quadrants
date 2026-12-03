@@ -319,7 +319,8 @@ class TaskCodeGenAMDGPU : public TaskCodeGenLLVM {
       // Byte pointer case.  `setVolatile(true)` keeps AMDGPU's optimiser from hoisting the load out of a
       // spin-wait loop or merging it with a prior load of the same address; LLVM lowers it to the standard
       // `global_load_*` family with the no-merge / no-hoist invariant preserved.
-      auto *load = builder->CreateLoad(tlctx->get_data_type(stmt->ret_type), ptr);
+      auto *load =
+          builder->CreateLoad(tlctx->get_data_type(stmt->ret_type), maybe_tag_amdgpu_field_ptr(stmt->src, ptr));
       if (stmt->is_volatile) {
         load->setVolatile(true);
       }

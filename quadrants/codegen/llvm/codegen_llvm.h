@@ -187,6 +187,11 @@ class TaskCodeGenLLVM : public IRVisitor, public LLVMModuleBuilder {
   // flat_* accesses to global_*. AMDGPU only; no-op elsewhere.
   llvm::Value *maybe_tag_amdgpu_global_ptr(llvm::Value *ptr);
 
+  // Tag `ptr` global when `ptr_stmt` addresses a field element (a byte-pointer GetChStmt, or a MatrixPtrStmt into
+  // one). Apply right at the load or store: a tag on an intermediate SNode pointer is lost, because the SNode
+  // accessors take generic pointers and the cast pair folds away.
+  llvm::Value *maybe_tag_amdgpu_field_ptr(Stmt *ptr_stmt, llvm::Value *ptr);
+
   void set_args_ptr(Callable *callable, llvm::Value *context, llvm::Value *ptr);
 
   llvm::Value *get_context();
