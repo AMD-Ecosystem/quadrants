@@ -46,6 +46,7 @@ static std::vector<std::uint8_t> get_offline_cache_key_of_compile_config(const C
   serializer(config.constant_folding);
   serializer(config.kernel_profiler);
   serializer(config.fast_math);
+  serializer(config.amdgpu_fast_fdiv);
   serializer(config.flatten_if);
   serializer(config.make_thread_local);
   serializer(config.make_block_local);
