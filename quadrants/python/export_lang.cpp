@@ -270,6 +270,10 @@ void export_lang(nb::module_ &m) {
       .def_rw("fast_math", &CompileConfig::fast_math,
               "Allow IEEE-relaxed floating-point optimizations (e.g. fused multiply-add). Faster, but drops strict "
               "NaN/inf/signed-zero guarantees.")
+      .def_rw("amdgpu_fast_fdiv", &CompileConfig::amdgpu_fast_fdiv,
+              "AMDGPU only, effective with fast_math. Let float divides use the approximate reciprocal path "
+              "(a few ulp from the correctly rounded quotient) unless the quotient reaches floor/ceil/round, a "
+              "float-to-integer cast, a bit cast or an ==/!= compare against a non-zero within 3 arithmetic ops.")
       .def_rw("advanced_optimization", &CompileConfig::advanced_optimization,
               "Run the full advanced optimization pass pipeline.")
       .def_rw("ad_stack_experimental_enabled", &CompileConfig::ad_stack_experimental_enabled,

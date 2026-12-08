@@ -534,6 +534,144 @@ void TaskCodeGenLLVM::create_elementwise_binary(BinaryOpStmt *stmt,
   llvm_val[stmt] = result;
 }
 
+// Does the quotient of this float divide reach a discrete decision within a few arithmetic ops?
+//
+// Used with amdgpu_fast_fdiv, which lets float divides keep the approximate reciprocal path (a few ulp from the
+// correctly rounded quotient). A quotient that reaches floor, ceil, round, a float-to-integer cast, a bit cast or an
+// ==/!= compare against a non-zero constant within kMaxOps value-changing ops keeps the correctly rounded divide:
+// floor(a / b) of an exactly divisible a must not fall below the integer, and `//` and `%` are built from
+// floor(a / b). Compares with zero are not decisions (a / b == 0 exactly when a == 0 for both divides); ordering
+// compares, stores and anything else end the walk. The walk follows local variables (a store, then every load of the
+// variable) but stays inside the offloaded task: a quotient stored to a field and decided on in another task is not
+// seen.
+bool TaskCodeGenLLVM::fdiv_quotient_is_discrete_sensitive(const Stmt *div) {
+  if (current_offload == nullptr) {
+    return true;
+  }
+  if (fdiv_users_root_ != current_offload) {
+    fdiv_users_.clear();
+    fdiv_users_root_ = current_offload;
+    auto all = irpass::analysis::gather_statements(current_offload, [](Stmt *) { return true; });
+    for (Stmt *s : all) {
+      for (Stmt *op : s->get_operands()) {
+        if (op != nullptr) {
+          fdiv_users_[op].push_back(s);
+        }
+      }
+    }
+  }
+  constexpr int kMaxOps = 3;  // value-changing ops allowed between the divide and the discrete decision
+  auto is_zero_const = [](const Stmt *s) {
+    auto *c = dynamic_cast<const ConstStmt *>(s);
+    return c != nullptr && is_real(c->val.dt) && c->val.val_float() == 0.0;
+  };
+  std::unordered_map<const Stmt *, int> best;  // fewest ops from the divide to each statement reached
+  std::vector<std::pair<const Stmt *, int>> work{{div, 0}};
+  while (!work.empty()) {
+    auto [cur, d] = work.back();
+    work.pop_back();
+    auto it = fdiv_users_.find(cur);
+    if (it == fdiv_users_.end()) {
+      continue;
+    }
+    for (Stmt *u : it->second) {
+      int nd = d;
+      if (auto *un = u->cast<UnaryOpStmt>()) {
+        switch (un->op_type) {
+          case UnaryOpType::floor:
+          case UnaryOpType::ceil:
+          case UnaryOpType::round:
+          case UnaryOpType::cast_bits:
+            if (d <= kMaxOps)
+              return true;
+            continue;
+          case UnaryOpType::cast_value:
+            if (!is_real(un->ret_type.get_element_type())) {
+              if (d <= kMaxOps)
+                return true;
+              continue;
+            }
+            break;
+          case UnaryOpType::neg:
+          case UnaryOpType::abs:
+            break;
+          case UnaryOpType::sqrt:
+          case UnaryOpType::rsqrt:
+          case UnaryOpType::sin:
+          case UnaryOpType::cos:
+          case UnaryOpType::tan:
+          case UnaryOpType::asin:
+          case UnaryOpType::acos:
+          case UnaryOpType::tanh:
+          case UnaryOpType::exp:
+          case UnaryOpType::log:
+          case UnaryOpType::inv:
+          case UnaryOpType::rcp:
+            nd = d + 1;
+            break;
+          default:
+            continue;
+        }
+      } else if (auto *bn = u->cast<BinaryOpStmt>()) {
+        switch (bn->op_type) {
+          case BinaryOpType::cmp_eq:
+          case BinaryOpType::cmp_ne: {
+            const Stmt *other = bn->lhs == cur ? bn->rhs : bn->lhs;
+            if (!is_zero_const(other) && d <= kMaxOps)
+              return true;
+            continue;
+          }
+          case BinaryOpType::add:
+          case BinaryOpType::sub:
+          case BinaryOpType::mul:
+          case BinaryOpType::div:
+          case BinaryOpType::max:
+          case BinaryOpType::min:
+          case BinaryOpType::atan2:
+          case BinaryOpType::pow:
+            nd = d + 1;
+            break;
+          default:
+            continue;
+        }
+      } else if (auto *tn = u->cast<TernaryOpStmt>()) {
+        if (tn->op_type != TernaryOpType::select || tn->op1 == cur) {
+          continue;
+        }
+      } else if (auto *ls = u->cast<LocalStoreStmt>()) {
+        if (ls->val != cur) {
+          continue;
+        }
+        auto lit = fdiv_users_.find(ls->dest);
+        if (lit == fdiv_users_.end()) {
+          continue;
+        }
+        for (Stmt *l : lit->second) {
+          if (l->is<LocalLoadStmt>()) {
+            auto b = best.find(l);
+            if (b == best.end() || d < b->second) {
+              best[l] = d;
+              work.emplace_back(l, d);
+            }
+          }
+        }
+        continue;
+      } else {
+        continue;
+      }
+      if (nd > kMaxOps) {
+        continue;
+      }
+      auto b = best.find(u);
+      if (b == best.end() || nd < b->second) {
+        best[u] = nd;
+        work.emplace_back(u, nd);
+      }
+    }
+  }
+  return false;
+}
+
 void TaskCodeGenLLVM::visit(BinaryOpStmt *stmt) {
   auto op = stmt->op_type;
   auto ret_type = stmt->ret_type;
@@ -582,7 +720,9 @@ void TaskCodeGenLLVM::visit(BinaryOpStmt *stmt) {
       llvm::IRBuilderBase::FastMathFlagGuard fmf_guard(*builder);
       if (compile_config.arch == Arch::amdgpu) {
         auto fmf = builder->getFastMathFlags();
-        fmf.setApproxFunc(false);
+        if (!compile_config.amdgpu_fast_fdiv || fdiv_quotient_is_discrete_sensitive(stmt)) {
+          fmf.setApproxFunc(false);
+        }
         builder->setFastMathFlags(fmf);
       }
       llvm_val[stmt] = builder->CreateFDiv(llvm_val[stmt->lhs], llvm_val[stmt->rhs]);

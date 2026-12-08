@@ -52,6 +52,12 @@ class TaskCodeGenLLVM : public IRVisitor, public LLVMModuleBuilder {
   std::unordered_map<Stmt *, llvm::Value *> llvm_val;
   llvm::Function *func;
   OffloadedStmt *current_offload{nullptr};
+
+  // Uses of the statements of the offloaded task being generated, built on the first float divide of the task. Used by
+  // amdgpu_fast_fdiv to find the divides whose quotient reaches a discrete decision.
+  const OffloadedStmt *fdiv_users_root_{nullptr};
+  std::unordered_map<const Stmt *, std::vector<Stmt *>> fdiv_users_;
+  bool fdiv_quotient_is_discrete_sensitive(const Stmt *div);
   std::unique_ptr<OffloadedTask> current_task;
   std::vector<OffloadedTask> offloaded_tasks;
   llvm::BasicBlock *func_body_bb;

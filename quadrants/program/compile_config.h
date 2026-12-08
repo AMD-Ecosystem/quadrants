@@ -35,6 +35,7 @@ struct CompileConfig {
   bool kernel_profiler;
   bool timeline{false};
   bool fast_math;
+  bool amdgpu_fast_fdiv{false};
   bool flatten_if;
   bool make_thread_local;
   bool make_block_local;

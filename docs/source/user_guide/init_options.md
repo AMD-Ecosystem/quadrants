@@ -31,6 +31,12 @@ See [CPU parallelization](parallelization.md#cpu-parallelization) for scheduling
 
 Whether to run the control-flow-graph optimization (an internal compile-time optimization of your kernel's branches and loops). Default `True`. Setting it to `False` makes compilation up to 6x faster while costing 1-5% of runtime speed; consider disabling it if compile time is the bottleneck and the runtime delta is acceptable.
 
+### `amdgpu_fast_fdiv`
+
+AMDGPU only, and only with `fast_math`. Default `False`: every float divide is correctly rounded. Set it to `True` to let float divides take the approximate reciprocal path (a reciprocal and a multiply, a few ulp from the correctly rounded quotient), which is shorter and faster, for example in kernels with many divides such as normalizations and line searches.
+
+A divide stays correctly rounded when its quotient reaches a decision that depends on the exact value: `floor`, `ceil`, `round`, a float-to-integer cast, a bit cast, or `==` / `!=` against something other than zero, within 3 arithmetic operations in the same kernel task. This covers `floor(a / b)`, `int(a / b)` and the float `//` and `%` operators, so an exactly divisible `a / b` still gives the integer. A quotient that is only stored, or compared with `<` and `>`, can differ from the correctly rounded one by a few ulp, and a quotient that is stored in one task and floored in another is not seen; leave the option off if your kernels rely on `a / b == c` after the quotient went through memory.
+
 ### `fast_math`
 
 Whether to enable relaxed floating-point optimizations (fusing multiply-add operations, and dropping NaN / infinity / signed-zero guarantees). Default `True`. Disable when investigating numerical anomalies or running deterministic-tolerance tests.
