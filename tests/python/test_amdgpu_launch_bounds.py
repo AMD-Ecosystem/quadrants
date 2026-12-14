@@ -6,6 +6,7 @@ this asserts the IR attributes in addition to the results.
 """
 
 import glob
+import re
 
 import numpy as np
 import pytest
@@ -19,6 +20,19 @@ def _ir(tmp_path):
     files = sorted(glob.glob(str(tmp_path / "quadrants_kernel_amdgpu_llvm_ir_*.ll")))
     assert files, "expected print_kernel_llvm_ir to emit a .ll dump, but none was found"
     return "\n".join(open(f, encoding="utf-8", errors="replace").read() for f in files)
+
+
+def _task_function_attributes(tmp_path, kernel_name):
+    # Function attributes of each function generated for `kernel_name`, by function name. Attribute groups are numbered
+    # per dump file, so each file is resolved on its own.
+    attributes = {}
+    for f in sorted(glob.glob(str(tmp_path / "quadrants_kernel_amdgpu_llvm_ir_*.ll"))):
+        text = open(f, encoding="utf-8", errors="replace").read()
+        groups = dict(re.findall(r"^attributes (#\d+) = \{(.*)\}$", text, re.M))
+        for name, tail in re.findall(r"^define .*?@([\w.$]+)\(.*\)([^)]*)\{$", text, re.M):
+            if kernel_name in name:
+                attributes[name] = " ".join(groups.get(g, "") for g in re.findall(r"#\d+", tail))
+    return attributes
 
 
 @pytest.mark.parametrize("block_dim", [32, 64, 256, 1024])
@@ -89,6 +103,14 @@ def test_amdgpu_default_block_dim_beyond_launch_bounds_is_refused(monkeypatch, t
         fill_default(x)
         qd.sync()
 
-    ir = _ir(tmp_path)
-    assert '"amdgpu-flat-work-group-size"' not in ir, "expected no launch bounds; IR follows:\n" + ir[-4000:]
-    assert '"amdgpu-waves-per-eu"' not in ir
+    # Only the range-for task, the one launched with the default block. Other tasks keep their own bounds: with kernel
+    # coverage on (`run_tests.py --coverage`), the kernel also gets a serial probe task, declared `1,1`.
+    attributes = {
+        name: attrs
+        for name, attrs in _task_function_attributes(tmp_path, "fill_default").items()
+        if name.endswith("_range_for")
+    }
+    assert attributes, "expected the range-for task of fill_default in the IR dump:\n" + _ir(tmp_path)[-4000:]
+    for name, attrs in attributes.items():
+        assert '"amdgpu-flat-work-group-size"' not in attrs, f"expected no launch bounds on {name}: {attrs}"
+        assert '"amdgpu-waves-per-eu"' not in attrs, f"expected no waves-per-eu on {name}: {attrs}"
