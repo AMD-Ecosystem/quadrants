@@ -64,7 +64,8 @@ def test_amdgpu_declares_task_block_dim(block_dim, monkeypatch, tmp_path):
 
 @test_utils.test(arch=qd.amdgpu)
 def test_amdgpu_launch_bounds_struct_for_and_reduction():
-    # Struct-for and reduction tasks get codegen-chosen block sizes; their results must be unaffected.
+    # Struct-for and reduction tasks get codegen-chosen block sizes; their results must be unaffected. The parallel
+    # iterations all update `total[None]`, so the sum needs an explicit atomic: augmented assignments are non-atomic.
     n = 4096
     a = qd.field(qd.f32)
     qd.root.dense(qd.i, n // 64).dense(qd.i, 64).place(a)
@@ -79,7 +80,7 @@ def test_amdgpu_launch_bounds_struct_for_and_reduction():
     @qd.kernel
     def reduce():
         for i in a:
-            total[None] += a[i]
+            qd.atomic_add(total[None], a[i])
 
     fill()
     reduce()
