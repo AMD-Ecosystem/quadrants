@@ -243,6 +243,10 @@ class TaskCodeGenAMDGPU : public TaskCodeGenLLVM {
 
       body = guard.body;
     }
+    // gpu_parallel_range_for calls the body from every thread. The inliner leaves a large body out of line, and then
+    // each wave saves and restores its callee-saved registers around the call, also when none of its threads has an
+    // iteration to run. The body has this one call site, so inlining it does not grow the code.
+    body->addFnAttr(llvm::Attribute::AlwaysInline);
 
     auto epilogue = create_xlogue(stmt->tls_epilogue);
 
